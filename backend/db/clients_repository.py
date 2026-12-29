@@ -142,6 +142,7 @@ def update_client(client_id: int, name: str, last_name: str, additional_phone: s
         return False
 
 
+# TODO: Not used currently — get_client_by_id and get_client_by_phone already inline the main address subquery.
 def get_main_address_by_client_id(client_id: int):
     """Fetch the main address for a given client ID."""
     try:

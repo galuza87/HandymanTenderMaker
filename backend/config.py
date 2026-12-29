@@ -86,3 +86,12 @@ TENDER_CREATOR_CORRECTION_QUEUE_ID=os.getenv("TENDER_CREATOR_CORRECTION_QUEUE_ID
 
 # --- Groq
 GROQ_API_KEY=os.getenv("GROQ_API_KEY")
+
+# --- Application Request Configuration ---
+REQUEST_TIMEOUT_SECONDS = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "60.0"))
+
+# --- Agent Testing Endpoints Configuration ---
+ENABLE_TEST_ENDPOINTS = os.getenv("ENABLE_TEST_ENDPOINTS", "true").lower() == "true"
+TEST_API_KEY = os.getenv("TEST_API_KEY", "dev-test-api-key")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-jwt-secret-key")
+

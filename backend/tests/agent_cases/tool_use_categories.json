@@ -1,0 +1,14 @@
+{
+  "test_id": "tool_use_categories",
+  "messages": [
+    {
+      "role": "user",
+      "content": "I need a plumber to fix a leaking pipe under my kitchen sink."
+    }
+  ],
+  "expected_tools": [
+    {
+      "name": "fetch_available_categories"
+    }
+  ]
+}

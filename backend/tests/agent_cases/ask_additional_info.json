@@ -1,0 +1,10 @@
+{
+  "test_id": "ask_additional_info",
+  "messages": [
+    {
+      "role": "user",
+      "content": "hello"
+    }
+  ],
+  "expected_step": "ask_additional_info"
+}

@@ -1,0 +1,18 @@
+{
+  "test_id": "generate_document_confirmed",
+  "messages": [
+    {
+      "role": "user",
+      "content": "I need a plumber to fix a leaking PVC trap under the kitchen sink."
+    },
+    {
+      "role": "assistant",
+      "content": "**Plumbing**\n\n**Description:**\nFix leaking PVC trap under the kitchen sink.\n\n**Address:**\n123 Main St\n\n---\n\nPlease confirm if this document looks good to send to contractors."
+    },
+    {
+      "role": "user",
+      "content": "Yes, that looks good! Please confirm and save."
+    }
+  ],
+  "expected_step": "generate_document"
+}

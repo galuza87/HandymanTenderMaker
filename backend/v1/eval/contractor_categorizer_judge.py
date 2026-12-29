@@ -5,7 +5,7 @@ import threading
 from langsmith.run_helpers import get_current_run_tree
 
 from backend.v1.eval.eval_core import format_conversation, judge_and_route
-from backend.v1.tools import fetch_available_categories
+from backend.tools import fetch_available_categories
 
 # Sample rate and queue IDs are read from the environment rather than
 # hardcoded, so they can be set (or left unset, during initial rollout)

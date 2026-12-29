@@ -1,0 +1,10 @@
+{
+  "test_id": "request_hitl_confirmation",
+  "messages": [
+    {
+      "role": "user",
+      "content": "I need a plumber to fix a leaking PVC trap under the kitchen sink. It is a slow drip, accessible inside the cabinet."
+    }
+  ],
+  "expected_step": "request_hitl"
+}
