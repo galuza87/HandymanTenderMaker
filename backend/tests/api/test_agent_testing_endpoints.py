@@ -13,6 +13,7 @@ Covers:
 7. Batch job execution (POST /api/{version}/tests/jobs, GET /api/{version}/tests/jobs/{job_id}).
 """
 
+import asyncio
 import json
 import time
 from unittest.mock import patch
@@ -50,13 +51,27 @@ class FakeEngine:
         self.behavior = behavior
         self.delay_seconds = delay_seconds
         self.last_dry_run = None
+        self.aprocess_called = False
+        self.process_called = False
 
     def process(self, state: AgentState, dry_run: bool = False) -> AgentState:
         """Simulate synchronous engine processing with configurable action outcomes."""
+        self.process_called = True
         self.last_dry_run = dry_run
         if self.delay_seconds > 0:
             time.sleep(self.delay_seconds)
+        return self._apply_behavior(state)
 
+    async def aprocess(self, state: AgentState, dry_run: bool = False) -> AgentState:
+        """Simulate asynchronous engine processing with configurable action outcomes."""
+        self.aprocess_called = True
+        self.last_dry_run = dry_run
+        if self.delay_seconds > 0:
+            await asyncio.sleep(self.delay_seconds)
+        return self._apply_behavior(state)
+
+    def _apply_behavior(self, state: AgentState) -> AgentState:
+        """Mutate state according to the configured fake behavior."""
         new_messages = list(state.messages)
 
         if self.behavior == "ask_info":
@@ -371,12 +386,12 @@ def test_url_version_parameter_selects_v2_engine(client):
     assert data["is_step_correct"] is True
 
 
-def test_evaluate_tool_use_step_from_conversation_only(client):
-    """Verify tool_use step detection when only conversation messages are provided."""
+def test_evaluate_tool_use_decoupled_from_conversational_step(client):
+    """Tool calls are evaluated independently of the user-facing conversational step."""
     payload = {
         "test_id": "test_tool_use",
         "messages": [{"role": "user", "content": "I need a plumber for a leaking pipe"}],
-        "expected_step": "tool_use",
+        "expected_step": "ask_additional_info",
         "expected_tools": [{"name": "fetch_available_categories"}],
     }
     with patch("backend.routes.testing.get_client_by_id", return_value=MOCK_CLIENT), \
@@ -388,10 +403,37 @@ def test_evaluate_tool_use_step_from_conversation_only(client):
         )
     assert response.status_code == 200
     data = response.json()
-    assert data["step"] == "tool_use"
+    assert data["step"] == "ask_additional_info"
     assert data["is_step_correct"] is True
-    assert any(t["name"] == "fetch_available_categories" for t in data["turn_summary"]["tool_calls_made"])
+    assert data["tools_called"] == ["fetch_available_categories"]
+    assert data["are_tools_correct"] is True
+    assert data["success"] is True
     assert data["evaluation"]["passed"] is True
+
+
+def test_evaluate_expected_tools_without_expected_step(client):
+    """expected_tools can be asserted on its own without requiring expected_step."""
+    payload = {
+        "test_id": "test_tools_only",
+        "messages": [{"role": "user", "content": "I need a plumber"}],
+        "expected_tools": [{"name": "fetch_available_categories"}],
+    }
+    with patch("backend.routes.testing.get_client_by_id", return_value=MOCK_CLIENT), \
+         patch("backend.routes.testing.load_engine", return_value=FakeEngine("ask_info")):
+        response = client.post(
+            "/api/v1/tests/process-state",
+            json=payload,
+            headers=AUTH_HEADERS,
+        )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["step"] == "ask_additional_info"
+    assert data["expected_step"] is None
+    assert data["is_step_correct"] is None
+    assert data["tools_called"] == []
+    assert data["are_tools_correct"] is False
+    assert data["success"] is False
+    assert data["evaluation"]["passed"] is False
 
 
 def test_evaluate_request_hitl_step_version_agnostic(client):
@@ -486,8 +528,8 @@ def test_invalid_url_version_returns_400(client):
     assert "v99" in response.json()["detail"]
 
 
-def test_dry_run_default_is_true(client):
-    """Verify dry_run defaults to True and is passed down to engine.process."""
+def test_dry_run_default_is_true_and_uses_aprocess(client):
+    """Verify dry_run defaults to True and endpoint invokes async engine.aprocess."""
     fake_engine = FakeEngine("ask_info")
     payload = {"messages": [{"role": "user", "content": "hello"}]}
     with patch("backend.routes.testing.get_client_by_id", return_value=MOCK_CLIENT), \
@@ -499,6 +541,8 @@ def test_dry_run_default_is_true(client):
         )
     assert response.status_code == 200
     assert fake_engine.last_dry_run is True
+    assert fake_engine.aprocess_called is True
+    assert fake_engine.process_called is False
 
 
 # ---------------------------------------------------------------------------
@@ -521,7 +565,7 @@ def test_max_requests_before_503_error(client, tmp_path, monkeypatch):
             self.max_before_503 = max_before_503
             self.count = 0
 
-        def process(self, state: AgentState, dry_run: bool = False) -> AgentState:
+        async def aprocess(self, state: AgentState, dry_run: bool = False) -> AgentState:
             self.count += 1
             if self.count > self.max_before_503:
                 raise HTTPException(

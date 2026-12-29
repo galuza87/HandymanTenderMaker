@@ -112,7 +112,7 @@ def classify_outcome(
     tool_calls_made: List[Dict[str, Any]],
     new_messages: Optional[List[Dict[str, Any]]] = None,
 ) -> OutcomeType:
-    """Classify the version-agnostic step taken by the agent during this turn."""
+    """Classify the user-facing conversational step independently of internal tool calls."""
     tool_names = {call.get("name", "") for call in tool_calls_made}
     turn_messages = new_messages if new_messages is not None else state_after.messages[len(state_before.messages):]
 
@@ -121,9 +121,6 @@ def classify_outcome(
 
     if _is_requesting_hitl(state_before, state_after, turn_messages, tool_names):
         return "request_hitl"
-
-    if tool_calls_made:
-        return "tool_use"
 
     return "ask_additional_info"
 
@@ -167,7 +164,7 @@ def _matches_args_subset(
     return True
 
 
-def _check_expected_tools(
+def check_expected_tools(
     expected_tools: List[ExpectedToolCall],
     actual_tools: List[Dict[str, Any]],
 ) -> List[str]:
@@ -215,18 +212,18 @@ def evaluate_outcome(
     state_after: AgentState,
     turn_summary: TurnSummary,
 ) -> EvaluationResult:
-    """Evaluate actual agent step, tool calls, and optional state fields against ExpectedOutcome."""
+    """Evaluate actual agent step, tool calls, and optional state fields independently."""
     mismatches: List[str] = []
     actual_outcome = turn_summary.detected_outcome_type
 
-    if actual_outcome != expected.outcome_type:
+    if expected.outcome_type is not None and actual_outcome != expected.outcome_type:
         mismatches.append(
             f"Step mismatch: expected '{expected.outcome_type}', got '{actual_outcome}'."
         )
 
     if expected.expected_tools:
         mismatches.extend(
-            _check_expected_tools(expected.expected_tools, turn_summary.tool_calls_made)
+            check_expected_tools(expected.expected_tools, turn_summary.tool_calls_made)
         )
 
     if expected.expected_state_fields:

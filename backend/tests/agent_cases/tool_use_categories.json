@@ -6,7 +6,6 @@
       "content": "I need a plumber to fix a leaking pipe under my kitchen sink."
     }
   ],
-  "expected_step": "tool_use",
   "expected_tools": [
     {
       "name": "fetch_available_categories"

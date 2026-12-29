@@ -1,11 +1,13 @@
 import re
-import json
 from backend.llm import get_llm
+from backend.tools import (
+    build_confirm_and_save_document_tool,
+    build_fetch_past_feedback_tool,
+    build_update_open_topics_tool,
+    reject_document,
+)
 from backend.v1.agents.base import GraphState
-from backend.db import create_project
-from backend.db.prompts_repository import get_similar_prompts_comments
 from langchain_core.messages import AIMessage
-from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import create_react_agent as create_agent
 
 # Try to import sentence-transformers, fail gracefully if not ready yet
@@ -43,121 +45,25 @@ def intake_node(state: GraphState) -> dict:
     """
 
     llm = get_llm()
-    new_open_topics = state.get("open_topics", [])
-    new_has_fetched = state.get("has_fetched_past_feedback", False)
-    
-    def _fetch_past_feedback(draft_markdown: str) -> str:
-        """
-        Generates a vector embedding for the draft document and searches past tenders
-        for contractor feedback (comments) to ensure no critical info is missing.
-        """
-        nonlocal new_open_topics, new_has_fetched
-        # TODO: this desigion might change in the future
-        if new_has_fetched:
-            return f"Already fetched. The current open topics are: {new_open_topics}"
-            
-        try:
-            if not embedder:
-                return "Embedder not loaded yet."
-            
-            # Generate embedding
-            embedding = embedder.encode(draft_markdown).tolist()
-            
-            # Determine category
-            cat_id = 1
-            if state.get("identified_categories") and len(state.get("identified_categories")) > 0:
-                cat_id = state.get("identified_categories")[0].get("category_id", cat_id)
-            
-            raw_comments = get_similar_prompts_comments(cat_id, embedding, limit=5)
-            new_has_fetched = True
-            
-            parsed_comments = []
-            if raw_comments:
-                for rc in raw_comments:
-                    try:
-                        c_list = json.loads(rc)
-                        if isinstance(c_list, list):
-                            for c_item in c_list:
-                                if isinstance(c_item, dict) and "comment" in c_item:
-                                    parsed_comments.append(c_item["comment"])
-                        else:
-                            parsed_comments.append(rc)
-                    except Exception:
-                        parsed_comments.append(rc)
+    tool_context = {
+        "open_topics": list(state.get("open_topics", [])),
+        "has_fetched_past_feedback": bool(state.get("has_fetched_past_feedback", False)),
+    }
 
-            if parsed_comments:
-                return (
-                    "PAST FEEDBACK FROM SIMILAR PROJECTS: " + " | ".join(parsed_comments) + "\n\n"
-                    "INSTRUCTION: Review these comments. Check if they are relevant to this specific project, "
-                    "AND check if the user has ALREADY provided this information. "
-                    "If there is any relevant information still missing, you MUST call `update_open_topics` "
-                    "to add those specific topics to the open topics list. If all are irrelevant or already answered, "
-                    "you MUST still call `update_open_topics` with an empty list to confirm."
-                )
-            return "No relevant past feedback found."
-        except Exception as e:
-            return f"Error fetching feedback: {e}"
-
-    def _update_open_topics(remaining_topics: list[str]) -> str:
-        """
-        Call this tool to update the list of open topics after the user answers a question, or after parsing past feedback.
-        """
-        nonlocal new_open_topics
-        new_open_topics = remaining_topics
-        if not new_open_topics:
-            return "All topics resolved. You may now present the final draft for confirmation."
-        return f"Updated open topics. Remaining: {new_open_topics}"
-
-    def _confirm_and_save_document(document_markdown: str) -> str:
-        """
-        Saves the final confirmed document text. The user MUST explicitly say 'Yes' to this document before you call this tool.
-        """
-        try:
-            if state.get("dry_run", False):
-                project_id = 9999
-            else:
-                client_id = state.get("user_id", 1)
-                # Create a simple project record just to have a project ID. The TenderCreator will save the actual prompts.
-                project_id = create_project(client_id=client_id, description="Drafting structured document...", comments="")
-            
-            # We return a specific token to signal success and pass the document text
-            return f"SAVED_PROJECT_{project_id}_WITH_DOC:\n{document_markdown}"
-        except Exception as e:
-            return f"Failed to save to database: {e}"
-
-    def _reject_document(reason: str) -> str:
-        """
-        Use this tool if the user says 'No' or rejects the document, routing them back to fix the details.
-        """
-        return "REJECTED_DOCUMENT"
-
-    feedback_tool = StructuredTool.from_function(
-        func=_fetch_past_feedback,
-        name="fetch_past_feedback",
-        description="Generates an embedding for the drafted job description and checks for past contractor feedback."
+    feedback_tool = build_fetch_past_feedback_tool(
+        context=tool_context,
+        identified_categories=state.get("identified_categories"),
+        embedder=embedder,
     )
-    
-    save_tool = StructuredTool.from_function(
-        func=_confirm_and_save_document,
-        name="confirm_and_save_document",
-        description="Saves the final document AFTER the user explicitly confirms it."
+    save_tool = build_confirm_and_save_document_tool(
+        user_id=state.get("user_id", 1) or 1,
+        dry_run=bool(state.get("dry_run", False)),
     )
-    
-    reject_tool = StructuredTool.from_function(
-        func=_reject_document,
-        name="reject_document",
-        description="Rejects the document and routes the user back to the previous data collection step."
-    )
-    
-    update_topics_tool = StructuredTool.from_function(
-        func=_update_open_topics,
-        name="update_open_topics",
-        description="Call this tool to update the list of open topics after the user answers a question."
-    )
-    
+    update_topics_tool = build_update_open_topics_tool(context=tool_context)
+
     client_info_str = f"{state.get('client_info', {})}"
-    topics_str = f"{new_open_topics}" if new_open_topics else "None"
-    has_fetched_str = "YES" if new_has_fetched else "NO"
+    topics_str = f"{tool_context['open_topics']}" if tool_context["open_topics"] else "None"
+    has_fetched_str = "YES" if tool_context["has_fetched_past_feedback"] else "NO"
     system_prompt = (
         "You are the Intake Coordinator.\n"
         f"CRITICAL INSTRUCTION: You have these client details pre-loaded: {client_info_str}\n"
@@ -186,7 +92,11 @@ def intake_node(state: GraphState) -> dict:
         "- If the user says 'No' or wants to edit, you MUST call `reject_document`."
     )
     
-    agent = create_agent(model=llm, tools=[feedback_tool, save_tool, reject_tool, update_topics_tool], prompt=system_prompt)
+    agent = create_agent(
+        model=llm,
+        tools=[feedback_tool, save_tool, reject_document, update_topics_tool],
+        prompt=system_prompt,
+    )
     
     try:
         result = agent.invoke({"messages": state["messages"]})
@@ -235,8 +145,8 @@ def intake_node(state: GraphState) -> dict:
             "next_agent": next_agent,
             "project_id": project_id,
             "confirmed_job_description": confirmed_job_description,
-            "open_topics": new_open_topics,
-            "has_fetched_past_feedback": new_has_fetched
+            "open_topics": tool_context["open_topics"],
+            "has_fetched_past_feedback": tool_context["has_fetched_past_feedback"],
         }
     except Exception as e:
         return {"messages": state["messages"] + [{"role": "assistant", "content": f"Intake error: {e}"}]}

@@ -15,10 +15,12 @@ The **Version-Agnostic Agent Testing Endpoints** (`/api/{version}/tests/*`) let 
 
 ### Single-Request Test Case Files (`backend/tests/agent_cases/`)
 Every file in `backend/tests/agent_cases/` contains **one single request**:
-- `ask_additional_info.json` — Greeting (`"hello"`) → expects `ask_additional_info`.
-- `tool_use_categories.json` — Plumbing request → expects `tool_use` (`fetch_available_categories`).
-- `request_hitl_confirmation.json` — Detailed plumbing request → expects `request_hitl`.
-- `generate_document_confirmed.json` — User confirms the draft → expects `generate_document`.
+- `ask_additional_info.json` — Greeting (`"hello"`) → expects `expected_step: "ask_additional_info"`.
+- `tool_use_categories.json` — Plumbing request → expects `expected_tools: [{"name": "fetch_available_categories"}]` (decoupled from `step`).
+- `request_hitl_confirmation.json` — Detailed plumbing request → expects `expected_step: "request_hitl"`.
+- `generate_document_confirmed.json` — User confirms the draft → expects `expected_step: "generate_document"`.
+
+> **Decoupled Steps vs. Tool Usage:** `step` always reflects the user-facing conversational step (`ask_additional_info`, `request_hitl`, `generate_document`), while tool usage is tracked and asserted independently via `tools_called`, `expected_tools`, and `are_tools_correct`.
 
 ---
 

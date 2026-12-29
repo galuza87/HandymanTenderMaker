@@ -1,7 +1,7 @@
 import re
 from backend.llm import get_llm
 from backend.v1.agents.base import GraphState
-from backend.v1.tools import fetch_available_categories
+from backend.tools import fetch_available_categories
 from langchain_core.messages import AIMessage
 from langgraph.prebuilt import create_react_agent as create_agent
 from backend.v1.eval import contractor_categorizer_judge

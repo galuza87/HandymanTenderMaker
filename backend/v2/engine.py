@@ -1,87 +1,22 @@
-from typing import List, Dict, Optional, Any, Literal
-import os
-import json
+from typing import List, Dict, Optional, Any
 import logging
-from pydantic import BaseModel, Field
 
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
-from langchain_core.tools import tool, StructuredTool
 from deepagents import create_deep_agent
 
-# --- Reference from v1 to prevent code duplication ---
+# --- Shared models, LLM, and tools ---
 from backend.models import AgentState, CategorizerDecisionClass
-from backend.db import (
-    get_all_categories,
-    create_project,
-    create_project_prompt
-)
-from backend.config import LM_STUDIO_URL, LM_STUDIO_API_KEY
 from backend.llm import get_llm
+from backend.tools import (
+    PromptInput,
+    SaveProjectInput,
+    build_save_project_and_tenders_tool,
+    build_stub_save_project_and_tenders_tool,
+    fetch_available_categories,
+)
 
 logger = logging.getLogger(__name__)
-
-
-
-# --- Define Tools ---
-@tool
-def fetch_available_categories() -> str:
-    """Returns a formatted string of all available contractor categories with their IDs from the database.
-    ALWAYS use this tool before assigning category IDs to user requests."""
-    try:
-        categories = get_all_categories()
-        categories_str = ""
-        for cat in categories:
-            categories_str += f"- ID: {cat['id']} | **{cat['name']}**: {cat['description']}\n"
-        return categories_str
-    except Exception as e:
-        logger.error(f"Error fetching categories: {e}")
-        return "- ID: 1 | General Handyman\n"
-
-class PromptInput(BaseModel):
-    category_id: int = Field(description="The numeric ID of the trade/category from fetch_available_categories")
-    prompt_text: str = Field(description="Detailed, professional job description / tender prompt shown to contractors for this trade")
-
-class SaveProjectInput(BaseModel):
-    name: str = Field(description="Client's full name")
-    phone: str = Field(description="Client's contact phone number")
-    address: str = Field(description="Client's project job address")
-    general_description: str = Field(description="High-level overview summary of the entire project scope")
-    prompts: List[PromptInput] = Field(description="List of one or more tenders (prompts) categorized by trade")
-
-def _process_prompts_list(
-    project_id: int,
-    prompts: List[Dict[str, Any]],
-    dry_run: bool,
-) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Format and optionally persist tender prompts for a created project."""
-    formatted_prompts: List[Dict[str, Any]] = []
-    categories_found: List[Dict[str, Any]] = []
-    if not isinstance(prompts, list):
-        return formatted_prompts, categories_found
-
-    for idx, p in enumerate(prompts, start=1):
-        p_dict = p if isinstance(p, dict) else (p.model_dump() if hasattr(p, "model_dump") else dict(p))
-        cat_id = p_dict.get("category_id", 1)
-        prompt_text = p_dict.get("prompt_text", "")
-
-        if not dry_run:
-            create_project_prompt(
-                project_id=project_id,
-                category_id=cat_id,
-                prompt_text=prompt_text,
-            )
-
-        formatted_prompts.append({
-            "id": idx,
-            "category_id": cat_id,
-            "prompt_text": prompt_text,
-        })
-        categories_found.append({
-            "category_id": cat_id,
-            "name": prompt_text[:30] + "...",
-        })
-    return formatted_prompts, categories_found
 
 
 class Engine:
@@ -138,50 +73,10 @@ Instructions & Operational Rules:
             "decision": None
         }
 
-        def _save_project_and_tenders_func(
-            name: str,
-            phone: str,
-            address: str,
-            general_description: str,
-            prompts: List[Dict[str, Any]]
-        ) -> str:
-            try:
-                # 1. Create project (or use mock ID in dry_run mode)
-                comments = f"Name: {name}, Phone: {phone}, Address: {address}"
-                if dry_run:
-                    project_id = 9999
-                else:
-                    project_id = create_project(
-                        client_id=user_id,
-                        description=general_description,
-                        comments=comments
-                    )
-                runtime_data["project_id"] = project_id
-
-                # 2. Create prompts & tenders
-                formatted_prompts, categories_found = _process_prompts_list(
-                    project_id, prompts, dry_run
-                )
-
-                runtime_data["prompts"] = formatted_prompts
-                runtime_data["identified_categories"] = categories_found
-                runtime_data["is_finished"] = True
-
-                if len(formatted_prompts) == 1:
-                    runtime_data["decision"] = "single"
-                elif len(formatted_prompts) > 1:
-                    runtime_data["decision"] = "multiple"
-
-                return f"Success: Project created with ID {project_id} and {len(formatted_prompts)} tenders generated."
-            except Exception as e:
-                logger.error(f"Error in save_project_and_tenders: {e}")
-                return f"Error saving project: {e}"
-
-        save_project_tool = StructuredTool.from_function(
-            func=_save_project_and_tenders_func,
-            name="save_project_and_tenders",
-            description="Saves the verified client details, project information, and categorized tenders (prompts) into the database.",
-            args_schema=SaveProjectInput
+        save_project_tool = build_save_project_and_tenders_tool(
+            user_id=user_id,
+            runtime_data=runtime_data,
+            dry_run=dry_run,
         )
 
         tools = [fetch_available_categories, save_project_tool]
@@ -310,22 +205,7 @@ def get_deep_agent():
     """Factory for LangGraph Studio inspection. Mirrors Engine.process()'s agent
     construction, but with a stub save tool (Studio has no live request state
     to write real projects against)."""
-
-    def _stub_save_project_and_tenders(
-        name: str,
-        phone: str,
-        address: str,
-        general_description: str,
-        prompts: List[Dict[str, Any]]
-    ) -> str:
-        return f"[Studio stub] Would save project for {name} with {len(prompts)} tender(s)."
-
-    stub_save_tool = StructuredTool.from_function(
-        func=_stub_save_project_and_tenders,
-        name="save_project_and_tenders",
-        description="Saves the verified client details, project information, and categorized tenders (prompts) into the database.",
-        args_schema=SaveProjectInput
-    )
+    stub_save_tool = build_stub_save_project_and_tenders_tool()
 
     engine = Engine()
     system_prompt = engine._build_system_prompt(client_info={})

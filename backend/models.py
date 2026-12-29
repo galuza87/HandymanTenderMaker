@@ -58,7 +58,6 @@ class AgentState(BaseModel):
 OutcomeType = Literal[
     "generate_document",
     "request_hitl",
-    "tool_use",
     "ask_additional_info",
 ]
 
@@ -72,10 +71,10 @@ class ExpectedToolCall(BaseModel):
 class ExpectedOutcome(BaseModel):
     """Action-focused gold standard assertion for a test turn.
 
-    Evaluates only the action/step taken by the agent (outcome_type, tool calls,
-    and optional state fields) rather than free-text wording.
+    Evaluates the user-facing step (`outcome_type`) and tool calls (`expected_tools`)
+    independently, plus optional state field assertions (`expected_state_fields`).
     """
-    outcome_type: OutcomeType
+    outcome_type: Optional[OutcomeType] = None
     expected_tools: Optional[List[ExpectedToolCall]] = None
     expected_state_fields: Optional[Dict[str, Any]] = None
 
@@ -135,7 +134,7 @@ class StateTestRequest(BaseModel):
         """Resolve flat `expected_step` / `expected_tools` or nested `expected_outcome`."""
         if self.expected_outcome is not None:
             return self.expected_outcome
-        if self.expected_step is not None:
+        if self.expected_step is not None or self.expected_tools is not None:
             return ExpectedOutcome(
                 outcome_type=self.expected_step,
                 expected_tools=self.expected_tools,
@@ -154,7 +153,7 @@ class StateTestRequest(BaseModel):
 class EvaluationResult(BaseModel):
     """Comparison result between ExpectedOutcome and actual turn behavior."""
     passed: bool
-    expected_outcome_type: OutcomeType
+    expected_outcome_type: Optional[OutcomeType] = None
     actual_outcome_type: OutcomeType
     mismatches: List[str] = []
 
@@ -176,6 +175,8 @@ class StateTestResponse(BaseModel):
     step: OutcomeType
     expected_step: Optional[OutcomeType] = None
     is_step_correct: Optional[bool] = None
+    tools_called: List[str] = []
+    are_tools_correct: Optional[bool] = None
     success: bool
     reply: Optional[str] = None
     execution_time_ms: float

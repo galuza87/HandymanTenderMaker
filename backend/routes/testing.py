@@ -42,6 +42,7 @@ from backend.models import (
 from backend.services.jwt_auth import extract_client_id_from_jwt
 from backend.services.test_evaluator import (
     build_turn_summary,
+    check_expected_tools,
     evaluate_outcome,
     is_hitl_draft_message,
 )
@@ -212,10 +213,12 @@ async def _execute_single_state_test(
 
     start_time = time.perf_counter()
     try:
-        state_after = await asyncio.wait_for(
-            asyncio.to_thread(engine.process, working_state, dry_run=dry_run),
-            timeout=timeout_sec,
+        engine_coro = (
+            engine.aprocess(working_state, dry_run=dry_run)
+            if hasattr(engine, "aprocess")
+            else asyncio.to_thread(engine.process, working_state, dry_run=dry_run)
         )
+        state_after = await asyncio.wait_for(engine_coro, timeout=timeout_sec)
     except asyncio.TimeoutError as exc:
         raise HTTPException(
             status_code=504,
@@ -225,11 +228,17 @@ async def _execute_single_state_test(
     execution_time_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
     turn_summary = build_turn_summary(state_before, state_after)
     detected_step = turn_summary.detected_outcome_type
+    tools_called = [
+        str(call.get("name", ""))
+        for call in turn_summary.tool_calls_made
+        if call.get("name")
+    ]
 
     expected_outcome = req.resolve_expected_outcome()
     evaluation = None
     expected_step = None
     is_step_correct = None
+    are_tools_correct = None
     if expected_outcome is not None:
         evaluation = evaluate_outcome(
             expected_outcome,
@@ -238,7 +247,12 @@ async def _execute_single_state_test(
             turn_summary,
         )
         expected_step = expected_outcome.outcome_type
-        is_step_correct = detected_step == expected_step
+        if expected_step is not None:
+            is_step_correct = detected_step == expected_step
+        if expected_outcome.expected_tools is not None:
+            are_tools_correct = (
+                len(check_expected_tools(expected_outcome.expected_tools, turn_summary.tool_calls_made)) == 0
+            )
 
     latest_reply = (
         turn_summary.latest_message.get("content")
@@ -253,6 +267,8 @@ async def _execute_single_state_test(
         step=detected_step,
         expected_step=expected_step,
         is_step_correct=is_step_correct,
+        tools_called=tools_called,
+        are_tools_correct=are_tools_correct,
         success=True if evaluation is None else evaluation.passed,
         reply=latest_reply,
         execution_time_ms=execution_time_ms,
