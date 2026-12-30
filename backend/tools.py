@@ -179,7 +179,8 @@ def build_fetch_past_feedback_tool(
             return (
                 "PAST FEEDBACK FROM SIMILAR PROJECTS: " + " | ".join(parsed_comments) + "\n\n"
                 "INSTRUCTION: Review these comments. Check if they are relevant to this specific project, "
-                "AND check if the user has ALREADY provided this information. "
+                "AND check if the user has ALREADY provided this information (for example, if the user already gave a model number, "
+                "do NOT add 'model number' to open topics and do NOT ask to confirm it). "
                 "If there is any relevant information still missing, you MUST call `update_open_topics` "
                 "to add those specific topics to the open topics list. If all are irrelevant or already answered, "
                 "you MUST still call `update_open_topics` with an empty list to confirm."

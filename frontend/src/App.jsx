@@ -3,6 +3,8 @@ import './App.css'
 import TestingDashboard from './TestingDashboard'
 import { useProgressiveWait } from './hooks/useProgressiveWait'
 import { WaitStatusBanner } from './components/WaitStatusBanner'
+import { AddressHitlCard } from './components/AddressHitlCard'
+import { DocumentHitlCard } from './components/DocumentHitlCard'
 
 function App() {
   // Auth States
@@ -27,6 +29,7 @@ function App() {
   const [input, setInput] = useState('');
   const [sessionId, setSessionId] = useState(() => Math.random().toString(36).substring(7));
   const [isFinished, setIsFinished] = useState(false);
+  const [activeHitlRequest, setActiveHitlRequest] = useState(null);
   const [conversations, setConversations] = useState([]);
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -121,6 +124,7 @@ function App() {
         const data = await res.json();
         setSessionId(id);
         setIsFinished(data.is_finished || false);
+        setActiveHitlRequest(data.hitl_request || null);
         
         const loadedMessages = data.messages
           .filter(msg => (msg.role === 'user' || msg.role === 'assistant') && msg.content && msg.content.trim() !== '')
@@ -138,6 +142,7 @@ function App() {
   const startNewConversation = () => {
     setSessionId(Math.random().toString(36).substring(7));
     setIsFinished(false);
+    setActiveHitlRequest(null);
     setMessages([
       {
         role: 'assistant',
@@ -246,6 +251,7 @@ function App() {
     const currentImage = image;
 
     setMessages(prev => [...prev, { role: 'user', content: userMessage, image: currentImage }]);
+    setActiveHitlRequest(null);
     setInput('');
     setImage(null);
     setIsLoading(true);
@@ -271,8 +277,14 @@ function App() {
 
       if (!response.ok) throw new Error('Network error');
       const data = await response.json();
-      setMessages(prev => [...prev, { role: 'assistant', content: data.reply }]);
-      
+      if (data.hitl_request?.type !== 'document_confirmation') {
+        setMessages(prev => [...prev, { role: 'assistant', content: data.reply }]);
+      }
+      setActiveHitlRequest(data.hitl_request || null);
+      if (data.is_finished) {
+        setIsFinished(true);
+      }
+
       // refresh conversations list
       try {
         const res = await fetch(`/api/client/${loggedInClient.id}/conversations`);
@@ -282,6 +294,100 @@ function App() {
       } catch(e) {}
     } catch (error) {
       setMessages(prev => [...prev, { role: 'assistant', content: '❌ **Error**: Could not connect to the wizard backend server. Please verify the backend is running.' }]);
+    } finally {
+      stopWait();
+      setIsLoading(false);
+    }
+  };
+
+  const handleConfirmAddress = async (selectedAddress, isNewAddress) => {
+    if (!selectedAddress || isLoading) return;
+
+    setMessages(prev => [...prev, { role: 'user', content: `Confirmed project address: ${selectedAddress}` }]);
+    setActiveHitlRequest(null);
+    setIsLoading(true);
+    startWait();
+
+    try {
+      const chatHeaders = {
+        'Content-Type': 'application/json',
+      };
+      if (authToken) {
+        chatHeaders['Authorization'] = `Bearer ${authToken}`;
+      }
+      const response = await fetch('/chat', {
+        method: 'POST',
+        headers: chatHeaders,
+        body: JSON.stringify({
+          message: '',
+          session_id: sessionId,
+          user_id: loggedInClient ? loggedInClient.id : null,
+          selected_address: selectedAddress,
+          is_new_address: isNewAddress,
+        }),
+      });
+
+      if (!response.ok) throw new Error('Network error');
+      const data = await response.json();
+      if (data.hitl_request?.type !== 'document_confirmation') {
+        setMessages(prev => [...prev, { role: 'assistant', content: data.reply }]);
+      }
+      setActiveHitlRequest(data.hitl_request || null);
+      if (data.is_finished) {
+        setIsFinished(true);
+      }
+    } catch (error) {
+      setMessages(prev => [...prev, { role: 'assistant', content: '❌ **Error**: Could not submit the confirmed address. Please try again.' }]);
+    } finally {
+      stopWait();
+      setIsLoading(false);
+    }
+  };
+
+  const handleApproveDocument = async (approvedDocument) => {
+    if (!approvedDocument || isLoading) return;
+
+    setMessages(prev => [...prev, { role: 'user', content: 'Approved final project document.' }]);
+    setActiveHitlRequest(null);
+    setIsLoading(true);
+    startWait();
+
+    try {
+      const chatHeaders = {
+        'Content-Type': 'application/json',
+      };
+      if (authToken) {
+        chatHeaders['Authorization'] = `Bearer ${authToken}`;
+      }
+      const response = await fetch('/chat', {
+        method: 'POST',
+        headers: chatHeaders,
+        body: JSON.stringify({
+          message: '',
+          session_id: sessionId,
+          user_id: loggedInClient ? loggedInClient.id : null,
+          approved_document: approvedDocument,
+        }),
+      });
+
+      if (!response.ok) throw new Error('Network error');
+      const data = await response.json();
+      if (data.hitl_request?.type !== 'document_confirmation') {
+        setMessages(prev => [...prev, { role: 'assistant', content: data.reply }]);
+      }
+      setActiveHitlRequest(data.hitl_request || null);
+      if (data.is_finished) {
+        setIsFinished(true);
+      }
+
+      try {
+        const res = await fetch(`/api/client/${loggedInClient.id}/conversations`);
+        if (res.ok) {
+          setConversations(await res.json());
+        }
+      } catch(e) {}
+    } catch (error) {
+      setMessages(prev => [...prev, { role: 'assistant', content: '❌ **Error**: Could not submit the approved document. Please try again.' }]);
     } finally {
       stopWait();
       setIsLoading(false);
@@ -483,6 +589,30 @@ function App() {
                   </div>
                 </div>
               ))}
+              {activeHitlRequest?.type === 'address_confirmation' && !isLoading && (
+                <div className="message-wrapper assistant">
+                  <div className="message-content">
+                    <div className="avatar">📍</div>
+                    <AddressHitlCard
+                      hitlRequest={activeHitlRequest}
+                      disabled={isLoading}
+                      onConfirmAddress={handleConfirmAddress}
+                    />
+                  </div>
+                </div>
+              )}
+              {activeHitlRequest?.type === 'document_confirmation' && !isLoading && (
+                <div className="message-wrapper assistant">
+                  <div className="message-content">
+                    <div className="avatar">📄</div>
+                    <DocumentHitlCard
+                      hitlRequest={activeHitlRequest}
+                      disabled={isLoading}
+                      onApproveDocument={handleApproveDocument}
+                    />
+                  </div>
+                </div>
+              )}
               {isLoading && (
                 <div className="message-wrapper assistant">
                   <div className="message-content">
@@ -500,17 +630,31 @@ function App() {
             </div>
 
             <div className="input-area">
-              {isLoading && waitStage !== 'idle' && waitStage !== 'thinking' && (
-                <WaitStatusBanner stage={waitStage} message={bannerMessage} variant="dock" />
-              )}
               {isFinished ? (
                 <div style={{textAlign: 'center', padding: '15px', color: '#ffb74d', fontWeight: 'bold', background: 'rgba(255, 183, 77, 0.1)', borderRadius: '12px'}}>
                   🔒 Tender Sent - Conversation Closed
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} className="input-form">
-                  <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Describe your request..." disabled={isLoading} autoFocus />
-                  <button type="submit" className="submit-btn" disabled={!input.trim() || isLoading}>
+                  <input
+                    type="text"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder={
+                      activeHitlRequest?.type === 'address_confirmation'
+                        ? 'Please confirm the project address above to continue...'
+                        : activeHitlRequest?.type === 'document_confirmation'
+                          ? 'Or type changes for the assistant...'
+                          : 'Describe your request...'
+                    }
+                    disabled={isLoading || activeHitlRequest?.type === 'address_confirmation'}
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="submit-btn"
+                    disabled={!input.trim() || isLoading || activeHitlRequest?.type === 'address_confirmation'}
+                  >
                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
                   </button>
                 </form>

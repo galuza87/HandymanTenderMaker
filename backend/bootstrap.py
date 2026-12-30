@@ -38,6 +38,10 @@ from backend.models import (
     RegisterRequest,
     UpdateClientRequest,
 )
+from backend.services.address_hitl import (
+    apply_address_confirmation,
+    apply_document_approval,
+)
 from backend.services.jwt_auth import create_jwt_token, extract_client_id_from_jwt
 
 # --- Harness algorithm version    --- #
@@ -98,6 +102,8 @@ def format_chat_response(new_state: AgentState, old_msg_count: int) -> ChatRespo
         identified_categories=new_state.identified_categories,
         prompts=new_state.prompts,
         collected_details=new_state.collected_details,
+        hitl_request=new_state.hitl_request,
+        is_finished=new_state.is_finished,
     )
 
 
@@ -245,11 +251,25 @@ def create_app() -> FastAPI:
         # 1. Load session state
         state = load_state_for_session(session_id, client_ip=client_ip, user_id=resolved_user_id)
 
-        msg_data = {"role": "user", "content": req.message}
-        if req.image:
-            msg_data["image"] = req.image
-
-        state.messages.append(msg_data)
+        if req.selected_address:
+            apply_address_confirmation(
+                state=state,
+                selected_address=req.selected_address,
+                is_new_address=req.is_new_address,
+                dry_run=False,
+            )
+        elif req.approved_document:
+            apply_document_approval(
+                state=state,
+                approved_document=req.approved_document,
+                dry_run=False,
+            )
+        else:
+            state.hitl_request = None
+            msg_data = {"role": "user", "content": req.message}
+            if req.image:
+                msg_data["image"] = req.image
+            state.messages.append(msg_data)
         old_msg_count = len(state.messages)
 
         # 2. Synchronously snapshot state to JSON before spawning tasks to prevent race conditions

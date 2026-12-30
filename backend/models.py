@@ -5,11 +5,30 @@ from typing import List, Dict, Optional, Any, Literal
 class CategorizerDecisionClass(BaseModel):
     decision: Literal["single", "multiple"]
 
+class SavedAddress(BaseModel):
+    """Single saved address belonging to a client in dbo.Addresses."""
+    id: int
+    address_text: str
+    is_main: bool = False
+
+
+class HitlRequest(BaseModel):
+    """Structured Human-in-the-Loop UI request returned by /chat and testing endpoints."""
+    type: Literal["address_confirmation", "document_confirmation"]
+    main_address: Optional[str] = None
+    saved_addresses: List[SavedAddress] = []
+    draft_text: Optional[str] = None
+    prompt: Optional[str] = None
+
+
 class ChatRequest(BaseModel):
-    message: str
+    message: str = ""
     session_id: str
     user_id: Optional[int] = None
     image: Optional[str] = None
+    selected_address: Optional[str] = None
+    is_new_address: bool = False
+    approved_document: Optional[str] = None
 
 class LoginRequest(BaseModel):
     phone: str
@@ -34,6 +53,8 @@ class ChatResponse(BaseModel):
     identified_categories: List[Dict[str, Any]] = []
     prompts: List[Dict[str, Any]] = []
     collected_details: Dict[str, str] = {}
+    hitl_request: Optional[HitlRequest] = None
+    is_finished: bool = False
 
 # Graph State
 class AgentState(BaseModel):
@@ -52,6 +73,8 @@ class AgentState(BaseModel):
     is_finished: bool = False
     open_topics: List[str] = []
     has_fetched_past_feedback: bool = False
+    address_confirmed: bool = False
+    hitl_request: Optional[HitlRequest] = None
 
 
 # --- Version-Agnostic Agent Testing Endpoint Models ---
@@ -103,6 +126,9 @@ class StateTestRequest(BaseModel):
     expected_tools: Optional[List[ExpectedToolCall]] = None
     dry_run: Optional[bool] = None
     session_id: Optional[str] = None
+    selected_address: Optional[str] = None
+    is_new_address: bool = False
+    approved_document: Optional[str] = None
 
     # Optional backward-compatible nested fields
     state: Optional[AgentState] = None
@@ -181,6 +207,7 @@ class StateTestResponse(BaseModel):
     reply: Optional[str] = None
     execution_time_ms: float
     messages: List[Dict[str, Any]] = []
+    hitl_request: Optional[HitlRequest] = None
     turn_summary: TurnSummary
     evaluation: Optional[EvaluationResult] = None
     state: AgentState
