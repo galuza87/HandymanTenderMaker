@@ -2,7 +2,7 @@ import logging
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 
 # --- Internal imports             ---
-from backend.models import AgentState
+from backend.models import AgentState, HitlRequest
 from backend.v1.graph import app
 
 # --- Engine Wrapper ---
@@ -49,6 +49,8 @@ class Engine:
             "is_finished": getattr(state, "is_finished", False),
             "open_topics": getattr(state, "open_topics", []),
             "has_fetched_past_feedback": getattr(state, "has_fetched_past_feedback", False),
+            "address_confirmed": getattr(state, "address_confirmed", False),
+            "hitl_request": state.hitl_request.model_dump() if state.hitl_request else None,
             "dry_run": dry_run,
         }
 
@@ -106,7 +108,18 @@ class Engine:
 
         if "has_fetched_past_feedback" in final_state:
             state.has_fetched_past_feedback = bool(final_state["has_fetched_past_feedback"])
-        
+
+        if "address_confirmed" in final_state:
+            state.address_confirmed = bool(final_state["address_confirmed"])
+
+        raw_hitl = final_state.get("hitl_request")
+        if raw_hitl is None:
+            state.hitl_request = None
+        elif isinstance(raw_hitl, HitlRequest):
+            state.hitl_request = raw_hitl
+        elif isinstance(raw_hitl, dict):
+            state.hitl_request = HitlRequest(**raw_hitl)
+
         return state
 
     def process(self, state: AgentState, dry_run: bool = False) -> AgentState:

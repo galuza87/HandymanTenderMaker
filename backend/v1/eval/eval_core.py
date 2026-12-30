@@ -1,6 +1,7 @@
 import json
 import os
 from typing import Any, cast
+import uuid
 
 from langsmith import Client
 from openai import OpenAI
@@ -31,10 +32,21 @@ def already_evaluated(run, feedback_key: str) -> bool:
     return feedback_key in stats
 
 
+def _is_valid_uuid(value: str) -> bool:
+    """Return True if value is a valid UUID string."""
+    try:
+        uuid.UUID(value)
+        return True
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
 def resolve_feedback_session_id(session_id: str | None) -> str | None:
     """Expects: optional LangSmith session ID. Modifies: nothing. Returns: a valid session/project UUID or None."""
-    if session_id and str(session_id).strip():
-        return str(session_id)
+    if session_id:
+        candidate = str(session_id).strip()
+        if candidate and _is_valid_uuid(candidate):
+            return candidate
 
     project_name = os.environ.get("LANGSMITH_PROJECT") or os.environ.get("LANGCHAIN_PROJECT")
     if not project_name:

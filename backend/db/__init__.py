@@ -28,6 +28,8 @@ from backend.db.clients_repository import (
     create_client,
     update_client,
     get_main_address_by_client_id,
+    get_all_addresses_by_client_id,
+    add_client_address,
 )
 from backend.db.projects_repository import (
     create_project,
@@ -59,6 +61,8 @@ __all__ = [
     "create_client",
     "update_client",
     "get_main_address_by_client_id",
+    "get_all_addresses_by_client_id",
+    "add_client_address",
     "create_project",
     "get_projects_by_client_id",
     "save_conversation",

@@ -1,5 +1,6 @@
 import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   WAIT_STAGES,
   WAIT_THRESHOLDS_MS,
@@ -105,5 +106,11 @@ describe('Progressive Wait Status Logic', () => {
     assert.equal(transitions[1].stage, WAIT_STAGES.IDLE);
     // Banner was never shown
     assert.ok(transitions.every((t) => t.banner === false));
+  });
+
+  it('App.jsx should render WaitStatusBanner in only one place', () => {
+    const appSource = fs.readFileSync(new URL('../App.jsx', import.meta.url), 'utf8');
+    const occurrences = appSource.match(/<WaitStatusBanner\b/g) || [];
+    assert.equal(occurrences.length, 1);
   });
 });

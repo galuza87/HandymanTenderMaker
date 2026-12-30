@@ -87,9 +87,12 @@ def _is_requesting_hitl(
     new_messages: List[Dict[str, Any]],
     tool_names: set[str],
 ) -> bool:
-    """Return True if the agent presents a draft/summary for human-in-the-loop confirmation."""
+    """Return True if the agent pauses for human-in-the-loop confirmation (address or draft)."""
     if state_after.is_finished or state_after.confirmed_job_description:
         return False
+
+    if state_after.hitl_request is not None:
+        return True
 
     for msg in reversed(new_messages):
         if msg.get("role") == "assistant" and is_hitl_draft_message(str(msg.get("content", ""))):

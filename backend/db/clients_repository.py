@@ -162,3 +162,73 @@ def get_main_address_by_client_id(client_id: int):
     except Exception as e:
         print(f"Error fetching main address for client: {e}")
         return None
+
+
+def get_all_addresses_by_client_id(client_id: int) -> list[dict]:
+    """Fetch all saved addresses linked to a client, ordered with main address first."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT a.ID, a.address_text, a.IS_MAIN_ADDRESS
+            FROM dbo.Addresses a
+            JOIN dbo.Client_Address ca ON a.ID = ca.ADDRESS_ID
+            WHERE ca.CLIENT_ID = ?
+            ORDER BY a.IS_MAIN_ADDRESS DESC, a.ID ASC
+        """, (client_id,))
+        rows = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        return [
+            {
+                "id": int(row.ID),
+                "address_text": str(row.address_text),
+                "is_main": bool(row.IS_MAIN_ADDRESS),
+            }
+            for row in rows
+            if row.address_text
+        ]
+    except Exception as e:
+        print(f"Error fetching all addresses for client {client_id}: {e}")
+        return []
+
+
+def add_client_address(client_id: int, address_text: str, is_main: bool = False):
+    """Insert a new address linked to a client (if not already present) and return its ID."""
+    cleaned = (address_text or "").strip()
+    if not cleaned:
+        return None
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT a.ID FROM dbo.Addresses a
+            JOIN dbo.Client_Address ca ON a.ID = ca.ADDRESS_ID
+            WHERE ca.CLIENT_ID = ? AND a.address_text = ?
+        """, (client_id, cleaned))
+        existing = cursor.fetchone()
+        if existing:
+            cursor.close()
+            conn.close()
+            return int(existing[0])
+
+        cursor.execute("""
+            INSERT INTO dbo.Addresses (address_text, IS_MAIN_ADDRESS)
+            OUTPUT INSERTED.ID
+            VALUES (?, ?)
+        """, (cleaned, 1 if is_main else 0))
+        address_id = int(cursor.fetchone()[0])
+
+        cursor.execute("""
+            INSERT INTO dbo.Client_Address (CLIENT_ID, ADDRESS_ID)
+            VALUES (?, ?)
+        """, (client_id, address_id))
+
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return address_id
+    except Exception as e:
+        print(f"Error adding address for client {client_id}: {e}")
+        return None

@@ -1,5 +1,10 @@
 import re
 from backend.llm import get_llm
+from backend.services.address_hitl import (
+    build_address_hitl_request,
+    build_document_hitl_request,
+)
+from backend.services.test_evaluator import is_hitl_draft_message
 from backend.tools import (
     build_confirm_and_save_document_tool,
     build_fetch_past_feedback_tool,
@@ -49,6 +54,32 @@ def intake_node(state: GraphState) -> dict:
         "open_topics": list(state.get("open_topics", [])),
         "has_fetched_past_feedback": bool(state.get("has_fetched_past_feedback", False)),
     }
+    address_confirmed = bool(state.get("address_confirmed", False))
+
+    # Deterministic Address HITL pause right before showing the final tender draft
+    if (
+        tool_context["has_fetched_past_feedback"]
+        and not tool_context["open_topics"]
+        and not address_confirmed
+    ):
+        hitl_req = build_address_hitl_request(
+            client_id=state.get("user_id"),
+            client_info=state.get("client_info", {}),
+        )
+        prompt_text = hitl_req.prompt or (
+            f"Before I prepare your final project draft, is **{hitl_req.main_address}** "
+            "the correct address for this project?"
+        )
+        return {
+            "messages": list(state.get("messages", [])) + [AIMessage(content=prompt_text)],
+            "next_agent": "IntakeCoordinator",
+            "project_id": state.get("project_id"),
+            "confirmed_job_description": state.get("confirmed_job_description"),
+            "open_topics": tool_context["open_topics"],
+            "has_fetched_past_feedback": tool_context["has_fetched_past_feedback"],
+            "address_confirmed": False,
+            "hitl_request": hitl_req.model_dump(),
+        }
 
     feedback_tool = build_fetch_past_feedback_tool(
         context=tool_context,
@@ -78,18 +109,22 @@ def intake_node(state: GraphState) -> dict:
         "   - DO NOT output the Markdown draft at all. Just ask the questions.\n"
         "   - As the user answers questions, call `update_open_topics` to remove them.\n\n"
         "3. IF 'PAST FEEDBACK FETCHED YET' is YES AND ('CURRENT OPEN TOPICS' is 'None' OR 'CURRENT OPEN TOPICS' is '[]') (all topics resolved):\n"
-        "   - Output the structured job description in the EXACT Markdown format below, and ask the user to confirm it.\n"
+        "   - ALL required details and the project address are ALREADY collected and confirmed.\n"
+        "   - DO NOT ask any more questions.\n"
+        "   - DO NOT ask the user to confirm, verify, or repeat a model number or any detail they already provided (we do not have a model validation tool).\n"
+        "   - Immediately output ONLY the structured job description in the EXACT Markdown format below:\n"
         "\n"
         "MARKDOWN FORMAT TO USE (ONLY for step 3):\n"
         "**[Major Category Name]**\n\n"
         "**Description:**\n"
-        "[General Description including any details gathered]\n\n"
+        "[General Description including all details gathered from the user]\n\n"
         "**Address:**\n"
         "[Address]\n\n"
         "---\n\n"
         "ADDITIONAL RULES:\n"
-        "- If the user confirms the markdown document (e.g., 'Yes', 'Looks good'), you MUST IMMEDIATELY call `confirm_and_save_document` passing the EXACT markdown document. Then output ALL_DONE.\n"
-        "- If the user says 'No' or wants to edit, you MUST call `reject_document`."
+        "- Never ask to confirm a model number or detail the user already gave.\n"
+        "- If the user explicitly confirms the markdown document in free text (e.g., 'Yes', 'Looks good'), call `confirm_and_save_document` passing the EXACT markdown document, then output ALL_DONE.\n"
+        "- If the user says 'No' or wants to edit via chat, update the draft or call `reject_document`."
     )
     
     agent = create_agent(
@@ -140,6 +175,44 @@ def intake_node(state: GraphState) -> dict:
                         result["messages"][-1]["content"] = clean_content
                     break
             
+        # If feedback was just fetched & all topics resolved, pause for Address HITL before draft
+        if (
+            next_agent == "IntakeCoordinator"
+            and tool_context["has_fetched_past_feedback"]
+            and not tool_context["open_topics"]
+            and not address_confirmed
+        ):
+            hitl_req = build_address_hitl_request(
+                client_id=state.get("user_id"),
+                client_info=state.get("client_info", {}),
+            )
+            prompt_text = hitl_req.prompt or (
+                f"Before I prepare your final project draft, is **{hitl_req.main_address}** "
+                "the correct address for this project?"
+            )
+            result["messages"][-1] = AIMessage(content=prompt_text)
+            return {
+                "messages": result["messages"],
+                "next_agent": "IntakeCoordinator",
+                "project_id": project_id,
+                "confirmed_job_description": confirmed_job_description,
+                "open_topics": tool_context["open_topics"],
+                "has_fetched_past_feedback": tool_context["has_fetched_past_feedback"],
+                "address_confirmed": False,
+                "hitl_request": hitl_req.model_dump(),
+            }
+
+        hitl_payload = None
+        if (
+            next_agent == "IntakeCoordinator"
+            and address_confirmed
+            and not tool_context["open_topics"]
+            and not confirmed_job_description
+            and isinstance(content_str, str)
+            and is_hitl_draft_message(content_str)
+        ):
+            hitl_payload = build_document_hitl_request(content_str).model_dump()
+
         return {
             "messages": result["messages"],
             "next_agent": next_agent,
@@ -147,6 +220,8 @@ def intake_node(state: GraphState) -> dict:
             "confirmed_job_description": confirmed_job_description,
             "open_topics": tool_context["open_topics"],
             "has_fetched_past_feedback": tool_context["has_fetched_past_feedback"],
+            "address_confirmed": address_confirmed,
+            "hitl_request": hitl_payload,
         }
     except Exception as e:
         return {"messages": state["messages"] + [{"role": "assistant", "content": f"Intake error: {e}"}]}

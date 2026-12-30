@@ -39,6 +39,10 @@ from backend.models import (
     StateTestRequest,
     StateTestResponse,
 )
+from backend.services.address_hitl import (
+    apply_address_confirmation,
+    apply_document_approval,
+)
 from backend.services.jwt_auth import extract_client_id_from_jwt
 from backend.services.test_evaluator import (
     build_turn_summary,
@@ -189,6 +193,20 @@ def _prepare_client_state(req: StateTestRequest, header_client_id: int) -> Agent
     if state_copy.client_info:
         merged_client_info.update({k: v for k, v in state_copy.client_info.items() if v})
     state_copy.client_info = merged_client_info
+
+    if req.selected_address:
+        apply_address_confirmation(
+            state=state_copy,
+            selected_address=req.selected_address,
+            is_new_address=req.is_new_address,
+            dry_run=req.resolve_dry_run(),
+        )
+    elif req.approved_document:
+        apply_document_approval(
+            state=state_copy,
+            approved_document=req.approved_document,
+            dry_run=req.resolve_dry_run(),
+        )
     return state_copy
 
 
@@ -273,6 +291,7 @@ async def _execute_single_state_test(
         reply=latest_reply,
         execution_time_ms=execution_time_ms,
         messages=state_after.messages,
+        hitl_request=state_after.hitl_request,
         turn_summary=turn_summary,
         evaluation=evaluation,
         state=state_after,
